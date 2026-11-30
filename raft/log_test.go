@@ -456,6 +456,39 @@ func TestSendAppendEntries_SuccessAdvancesMatchAndCommit(t *testing.T) {
 	}
 }
 
+func TestSendAppendEntries_CatchesUpInByteBoundedBatches(t *testing.T) {
+	leader, _ := newTestNode(t, "A", "B", "C")
+	follower, _ := newTestNode(t, "B", "A", "C")
+	setRoleAndTerm(leader, Leader, 2, "A")
+	leader.transport.(*fakeTransport).register("B", follower)
+	const batchBytes = 1 << 20
+	entries := entriesOfTerms(2, 2, 2, 2, 2)
+	for i, size := range []int{batchBytes - 1, 1, batchBytes + 1, 1, 1} {
+		entries[i].Command = bytes.Repeat([]byte{byte(i)}, size)
+	}
+	setLog(t, leader, entries...)
+
+	var prev Index
+	batches := []int{2, 1, 2, 0} // Последний heartbeat сообщает о commit.
+	for i, want := range batches {
+		leader.mu.Lock()
+		args := leader.appendEntriesArgsLocked("B")
+		leader.mu.Unlock()
+		if args.PrevLogIndex != prev || len(args.Entries) != want {
+			t.Fatalf("batch %d: prev index %d, entries %d; want %d, %d",
+				i, args.PrevLogIndex, len(args.Entries), prev, want)
+		}
+		prev += Index(want)
+		if again := leader.sendAppendEntries(context.Background(), "B", args); again != (prev < Index(len(entries))) {
+			t.Fatalf("batch %d: immediate retry = %v at index %d", i, again, prev)
+		}
+	}
+	_, got := follower.InspectLog()
+	if commitIndex(follower) != Index(len(entries)) || !slices.EqualFunc(got, entries, entriesEqual) {
+		t.Fatal("follower did not store and commit the leader's log in order")
+	}
+}
+
 func TestSendAppendEntries_ReplyForEarlierTermIsIgnored(t *testing.T) {
 	rf, _ := newTestNode(t, "A", "B", "C")
 	setRoleAndTerm(rf, Leader, 3, "A")

@@ -7,6 +7,9 @@ import (
 	"slices"
 )
 
+// Ограничиваем объём команд, чтобы догоняющая репликация укладывалась в таймаут RPC.
+const maxCommandBytesPerRPC = 1 << 20
+
 // ErrNotLeader: узел не лидер и не принимает предложение.
 var ErrNotLeader = errors.New("raft: not the leader")
 
@@ -96,12 +99,23 @@ func (rf *Raft) replicate(ctx context.Context, p peer) {
 func (rf *Raft) appendEntriesArgsLocked(peer NodeID) *AppendEntriesArgs {
 	next := rf.nextIndex[peer]
 	end := min(rf.lastLogIndexLocked()+1, next+Index(rf.maxEntriesPerRPC))
+	entries := rf.entriesLocked(next, end)
+	remaining := maxCommandBytesPerRPC
+	for i, entry := range entries {
+		size := len(entry.Command)
+		// Первую запись отправляем даже сверх лимита, чтобы продолжить репликацию.
+		if i > 0 && size > remaining {
+			entries = entries[:i]
+			break
+		}
+		remaining -= size
+	}
 	return &AppendEntriesArgs{
 		Term:         rf.currentTerm,
 		LeaderID:     rf.id,
 		PrevLogIndex: next - 1,
 		PrevLogTerm:  rf.termAtLocked(next - 1),
-		Entries:      rf.entriesLocked(next, end),
+		Entries:      entries,
 		LeaderCommit: rf.commitIndex,
 	}
 }
@@ -149,7 +163,8 @@ func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *Append
 		if _, logged := rf.mismatchLogged[peer]; !logged {
 			rf.mismatchLogged[peer] = struct{}{}
 			rf.logger.Error("peer rejected a prefix it had matched (Log Matching, §5.3)",
-				"peer", peer, "term", args.Term, "prevLogIndex", args.PrevLogIndex, "matchIndex", rf.matchIndex[peer])
+				"peer", peer, "term", args.Term, "prevLogIndex", args.PrevLogIndex, "matchIndex", rf.matchIndex[peer],
+				"conflictIndex", reply.ConflictIndex, "conflictTerm", reply.ConflictTerm)
 		}
 		return false
 	}
