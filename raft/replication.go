@@ -132,6 +132,11 @@ func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *Append
 		rf.logRPCFailure("AppendEntries", peer, args.Term, err)
 		return false
 	}
+	if count := len(args.Entries); count > 1 && reply.Success {
+		rf.logger.Debug("replicated entries batch",
+			"peer", peer, "term", args.Term, "entries", count,
+			"firstIndex", args.PrevLogIndex+1, "lastIndex", args.PrevLogIndex+Index(count))
+	}
 
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
@@ -159,6 +164,13 @@ func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *Append
 	}
 
 	if args.PrevLogIndex <= rf.matchIndex[peer] {
+		if reply.ConflictTerm == 0 && reply.ConflictIndex == 1 {
+			rf.logger.Warn("peer lost its log, restarting replication",
+				"peer", peer, "term", args.Term, "matchIndex", rf.matchIndex[peer])
+			rf.matchIndex[peer] = 0
+			rf.nextIndex[peer] = 1
+			return true
+		}
 		// Отказ от ранее подтверждённого префикса означает нарушение протокола.
 		if _, logged := rf.mismatchLogged[peer]; !logged {
 			rf.mismatchLogged[peer] = struct{}{}

@@ -518,7 +518,7 @@ func TestSendAppendEntries_BrokenPeerLoggedOncePerTerm(t *testing.T) {
 	setRoleAndTerm(rf, Leader, 2, "A")
 	// Сосед не должен отвергать префикс, который уже подтвердил в этом term.
 	rf.transport.(*fakeTransport).register("B", replyingPeer{func(args *AppendEntriesArgs) *AppendEntriesReply {
-		return &AppendEntriesReply{Term: args.Term, ConflictIndex: 1}
+		return &AppendEntriesReply{Term: args.Term, ConflictIndex: 1, ConflictTerm: 1}
 	}})
 	rf.mu.Lock()
 	rf.matchIndex["B"], rf.nextIndex["B"] = 2, 3

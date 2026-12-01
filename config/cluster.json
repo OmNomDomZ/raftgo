@@ -19,18 +19,6 @@
       "rpc_url": "http://node3:9000",
       "api_url": "http://127.0.0.1:18003",
       "internal_api_url": "http://node3:8080"
-    },
-    {
-      "id": "node4",
-      "rpc_url": "http://node4:9000",
-      "api_url": "http://127.0.0.1:18004",
-      "internal_api_url": "http://node4:8080"
-    },
-    {
-      "id": "node5",
-      "rpc_url": "http://node5:9000",
-      "api_url": "http://127.0.0.1:18005",
-      "internal_api_url": "http://node5:8080"
     }
   ]
 }

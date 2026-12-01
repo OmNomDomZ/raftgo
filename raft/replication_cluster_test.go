@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -273,6 +274,48 @@ func TestCluster_AgreementDespiteFollowerFailure(t *testing.T) {
 		c.one(t, "after", 3)
 		if got, want := len(c.applied.appliedCommands(f)), 2+3*defaultMaxEntriesPerRPC; got != want {
 			t.Fatalf("follower applied %d commands after rejoining, want %d", got, want)
+		}
+	})
+}
+
+func TestCluster_RecreatedFollowerCatchesUpFromEmptyLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newTestCluster(t, 5)
+		leader := c.waitLeader(t)
+		term, _ := leader.GetState()
+		c.one(t, "before", 5)
+
+		f := c.followerOf(leader)
+		c.crash(f)
+		payload := strings.Repeat("x", (64<<10)-3)
+		var last Index
+		for i := range 40 {
+			last = c.one(t, fmt.Sprintf("%02d:%s", i, payload), 4)
+		}
+
+		synctest.Wait()
+		c.storages[f] = &fakeStorage{}
+		c.start(f)
+		if got := c.nodes[f].Status().LastLogIndex; got != 0 {
+			t.Fatalf("recreated follower started with log index %d, want 0", got)
+		}
+		c.advanceUntil(t, 2*clusterElectionMax, func() bool {
+			return c.applied.lastApplied(f) == last
+		})
+		state, got := c.nodes[f].InspectLog()
+		_, want := leader.InspectLog()
+		if state.Role != Follower.String() || state.VotedFor != "" {
+			t.Fatalf("recreated node did not remain a follower: %+v", state)
+		}
+		if state.CommitIndex != last || !slices.EqualFunc(got, want, entriesEqual) {
+			t.Fatalf("recreated follower did not commit the full leader log: %+v", state)
+		}
+
+		c.one(t, "after", 5)
+		for _, node := range c.nodes {
+			if state := node.Status(); state.Term != term || state.LeaderID != leader.id {
+				t.Fatalf("leadership changed after follower recreation: %+v", state)
+			}
 		}
 	})
 }
