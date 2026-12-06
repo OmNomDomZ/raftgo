@@ -74,15 +74,10 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "ID фиксированного участника. Follower передаст запись лидеру.",
+            "description": "Адрес участника из GET /status. Follower перенаправит запись лидеру.",
             "schema": {
               "type": "string",
-              "enum": [
-                "node1",
-                "node2",
-                "node3"
-              ],
-              "default": "node1"
+              "example": "127.0.0.1:18001"
             }
           }
         ],
@@ -179,7 +174,7 @@
           "Строки · этап 2"
         ],
         "summary": "Прямой HTTP API добавления строки",
-        "description": "Для curl/Go-клиента. В Swagger используйте POST /cluster/entries/{id}: браузер не может перейти на внутренний Docker-адрес из 307. Здесь follower возвращает 307 Location лидера; лидер — 201 после commit/apply. 504 — неизвестный исход.",
+        "description": "Follower возвращает 307 Location лидера. В Swagger откройте адрес лидера или используйте POST /cluster/entries/{id}. Ответ 201 после commit и apply. 504 означает неизвестный исход.",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -256,7 +251,7 @@
             }
           },
           "307": {
-            "description": "Направить тот же запрос лидеру. В Docker Location содержит внутренний адрес.",
+            "description": "Направить тот же запрос на адрес известного лидера.",
             "headers": {
               "Location": {
                 "schema": {
@@ -409,9 +404,6 @@
             "type": "string"
           },
           "api_url": {
-            "type": "string"
-          },
-          "internal_api_url": {
             "type": "string"
           }
         }

@@ -11,10 +11,10 @@ import (
 // Передаём запись известному участнику и следуем только разрешённым ответам 307.
 func (a *API) entriesForwarding(mux *http.ServeMux) {
 	members := make(map[string]string, len(a.Members))
-	redirects := make(map[string]string, len(a.Members))
+	redirects := make(map[string]bool, len(a.Members))
 	for _, m := range a.Members {
-		members[string(m.ID)] = m.apiEndpoint()
-		redirects[m.APIURL+"/entries"] = m.apiEndpoint() + "/entries"
+		members[string(m.ID)] = m.APIURL
+		redirects[m.APIURL+"/entries"] = true
 	}
 	client := &http.Client{
 		Transport:     &http.Transport{MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second},
@@ -65,13 +65,12 @@ func (a *API) entriesForwarding(mux *http.ServeMux) {
 			}
 			location := resp.Header.Get("Location")
 			resp.Body.Close()
-			endpoint, allowed := redirects[location]
-			if !allowed {
+			if !redirects[location] {
 				problem(w, 503, "leader is not a configured member")
 				return
 			}
 			// Передаём запрос дальше только после явного отказа follower с кодом 307.
-			target = endpoint
+			target = location
 		}
 		problem(w, 503, "leader redirect cycle")
 	})

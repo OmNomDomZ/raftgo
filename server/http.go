@@ -17,6 +17,13 @@ import (
 
 const MaxCommandBytes = 64 << 10
 
+// Member содержит адреса участника для диагностики и перенаправлений.
+type Member struct {
+	ID     raft.NodeID `json:"id"`
+	RPCURL string      `json:"rpc_url"`
+	APIURL string      `json:"api_url"`
+}
+
 type API struct {
 	Node    *raft.Raft
 	Members []Member
@@ -76,6 +83,7 @@ func decode(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	swaggerUI(mux)
+	mux.Handle("/raft/", RPCHandler(a.Node))
 	status := func(w http.ResponseWriter, r *http.Request) {
 		s, entries := a.Node.InspectLog()
 		type entry struct {
@@ -179,7 +187,7 @@ func (a *API) appendEntry(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// RPCHandler обслуживает внутренний порт обмена Raft, отдельно от клиентского API.
+// RPCHandler обслуживает маршруты обмена между узлами Raft.
 func RPCHandler(node raft.RPCHandler) http.Handler {
 	var heartbeatLogMu sync.Mutex
 	var lastHeartbeatLog time.Time

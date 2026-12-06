@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -30,15 +29,14 @@ func TestHTTPClusterCommitRedirectFailover(t *testing.T) {
 	const count = 5
 	nodes := make([]*raft.Raft, count)
 	apis := make([]*API, count)
-	rpc := make([]*httptest.Server, count)
 	public := make([]*httptest.Server, count)
 	cancels := make([]context.CancelFunc, count)
 	done := make([]chan struct{}, count)
 	members := make([]Member, count)
 	for i := range count {
-		rpc[i] = httptest.NewUnstartedServer(nil)
 		public[i] = httptest.NewUnstartedServer(nil)
-		members[i] = Member{ID: raft.NodeID(fmt.Sprintf("n%d", i)), RPCURL: "http://" + rpc[i].Listener.Addr().String(), APIURL: "http://" + public[i].Listener.Addr().String()}
+		addr := public[i].Listener.Addr().String()
+		members[i] = Member{ID: raft.NodeID(addr), RPCURL: "http://" + addr, APIURL: "http://" + addr}
 	}
 	client := &http.Client{Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
@@ -59,9 +57,6 @@ func TestHTTPClusterCommitRedirectFailover(t *testing.T) {
 			t.Fatal(err)
 		}
 		apis[i] = NewAPI(nodes[i], members)
-		rpc[i].Config.Handler = RPCHandler(nodes[i])
-		rpc[i].Start()
-		defer rpc[i].Close()
 		public[i].Config.Handler = apis[i].Handler()
 		public[i].Start()
 		defer public[i].Close()
