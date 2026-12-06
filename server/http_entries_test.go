@@ -139,7 +139,7 @@ func TestHTTPLogSnapshotWithTailAndNoop(t *testing.T) {
 			t.Fatal(err)
 		}
 		h := api.Handler()
-		for _, path := range []string{"/status", "/log"} {
+		for _, path := range []string{"/status", "/raft-log"} {
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 			var result struct {
@@ -168,7 +168,7 @@ func TestHTTPLogSnapshotWithTailAndNoop(t *testing.T) {
 			if result.Entries[0].Kind != "noop" || result.Entries[0].Command != "" || result.Entries[1].Kind != "command" || result.Entries[1].Command != "tail" {
 				t.Fatal(w.Body.String())
 			}
-			if path != "/log" {
+			if path != "/raft-log" {
 				if len(result.Members) != 2 {
 					t.Fatal("missing membership")
 				}

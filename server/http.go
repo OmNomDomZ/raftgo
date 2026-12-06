@@ -12,10 +12,18 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"raftgo/kv"
 	"raftgo/raft"
 )
 
 const MaxCommandBytes = 64 << 10
+
+// Member содержит адреса участника для диагностики и перенаправлений.
+type Member struct {
+	ID     raft.NodeID `json:"id"`
+	RPCURL string      `json:"rpc_url"`
+	APIURL string      `json:"api_url"`
+}
 
 type API struct {
 	Node    *raft.Raft
@@ -25,14 +33,15 @@ type API struct {
 	applied raft.Index
 	// какой канал сейчас используется для уведомления
 	changed chan struct{}
+	store   *kv.Store
 	logger  *slog.Logger
 }
 
 func NewAPI(node *raft.Raft, members []Member) *API {
-	return &API{Node: node, Members: members, changed: make(chan struct{}), logger: slog.Default().With("node", node.Status().ID)}
+	return &API{Node: node, Members: members, changed: make(chan struct{}), store: kv.New(), logger: slog.Default().With("node", node.Status().ID)}
 }
 
-// Consume отмечает обработанные записи и будит ожидающие HTTP-запросы.
+// Consume применяет подтверждённые KV-команды и будит ожидающие HTTP-запросы.
 func (a *API) Consume(ctx context.Context, ch <-chan raft.ApplyMsg) {
 	for {
 		select {
@@ -42,8 +51,18 @@ func (a *API) Consume(ctx context.Context, ch <-chan raft.ApplyMsg) {
 			if !ok {
 				return
 			}
+			var cmd kv.Command
+			if msg.Kind == raft.EntryKV {
+				if err := json.Unmarshal(msg.Command, &cmd); err != nil {
+					a.logger.Error("invalid committed KV command", "index", msg.Index, "error", err)
+					return
+				}
+			}
 			a.mu.Lock()
 			a.logger.Debug("entry applied", "index", msg.Index, "term", msg.Term, "kind", msg.Kind)
+			if msg.Kind == raft.EntryKV {
+				a.store.Apply(cmd)
+			}
 			a.applied = msg.Index
 			close(a.changed)
 			a.changed = make(chan struct{})
@@ -76,6 +95,7 @@ func decode(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	swaggerUI(mux)
+	mux.Handle("/raft/", RPCHandler(a.Node))
 	status := func(w http.ResponseWriter, r *http.Request) {
 		s, entries := a.Node.InspectLog()
 		type entry struct {
@@ -88,13 +108,16 @@ func (a *API) Handler() http.Handler {
 		out := make([]entry, len(entries))
 		for i, e := range entries {
 			kind := "command"
-			if e.Kind == raft.EntryNoOp {
+			switch e.Kind {
+			case raft.EntryNoOp:
 				kind = "noop"
+			case raft.EntryKV:
+				kind = "kv"
 			}
 			index := raft.Index(i + 1)
 			out[i] = entry{index, e.Term, kind, string(e.Command), index <= s.CommitIndex}
 		}
-		if r.URL.Path == "/log" {
+		if r.URL.Path == "/raft-log" {
 			writeJSON(w, 200, struct {
 				Node        raft.Status `json:"node"`
 				Consistency string      `json:"consistency"`
@@ -111,7 +134,10 @@ func (a *API) Handler() http.Handler {
 	}
 	a.entriesForwarding(mux)
 	mux.HandleFunc("GET /status", status)
-	mux.HandleFunc("GET /log", status)
+	mux.HandleFunc("GET /raft-log", status)
+	mux.HandleFunc("GET /log", a.queryLog)
+	mux.HandleFunc("GET /query", a.getQuery)
+	mux.HandleFunc("POST /query", a.postQuery)
 	mux.HandleFunc("POST /entries", a.appendEntry)
 	return a.trace(mux)
 }
@@ -154,32 +180,43 @@ func (a *API) appendEntry(w http.ResponseWriter, r *http.Request) {
 		a.failure(w, r, err)
 		return
 	}
+	if a.confirmEntry(w, r, index, term) {
+		writeJSON(w, 201, map[string]any{"index": index, "term": term, "committed": true})
+	}
+}
+
+func (a *API) confirmEntry(w http.ResponseWriter, r *http.Request, index raft.Index, term raft.Term) bool {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if err := a.waitApplied(ctx, index); err != nil {
+		writeJSON(w, 504, map[string]any{"error": "commit not confirmed; outcome unknown, retry may duplicate command", "index": index, "term": term})
+		return false
+	}
+	// На том же индексе уже могла примениться запись другого term.
+	if appliedTerm, ok := a.Node.EntryTerm(index); !ok || appliedTerm != term {
+		problem(w, 409, "entry was replaced before commit")
+		return false
+	}
+	return true
+}
+
+func (a *API) waitApplied(ctx context.Context, index raft.Index) error {
 	for {
 		a.mu.Lock()
 		applied, changed := a.applied, a.changed
 		a.mu.Unlock()
 		if applied >= index {
-			// Проверяем исходный term: на том же индексе уже могла примениться другая запись.
-			_, entries := a.Node.InspectLog()
-			if index <= raft.Index(len(entries)) && entries[index-1].Term == term {
-				writeJSON(w, 201, map[string]any{"index": index, "term": term, "committed": true})
-				return
-			}
-			problem(w, 409, "entry was replaced before commit")
-			return
+			return nil
 		}
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			writeJSON(w, 504, map[string]any{"error": "commit not confirmed; outcome unknown, retry may duplicate command", "index": index, "term": term})
-			return
+			return ctx.Err()
 		}
 	}
 }
 
-// RPCHandler обслуживает внутренний порт обмена Raft, отдельно от клиентского API.
+// RPCHandler обслуживает маршруты обмена между узлами Raft.
 func RPCHandler(node raft.RPCHandler) http.Handler {
 	var heartbeatLogMu sync.Mutex
 	var lastHeartbeatLog time.Time

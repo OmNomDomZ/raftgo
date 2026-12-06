@@ -236,6 +236,10 @@ type Raft struct {
 	// Соседи, ответившие лидеру после последней проверки кворума.
 	heardFrom      map[NodeID]struct{}
 	mismatchLogged map[NodeID]struct{}
+	// Раунды подтверждения лидерства для ReadIndex.
+	readRound  uint64
+	ackedRound map[NodeID]uint64
+	reads      []*pendingRead
 }
 
 // New загружает состояние и лог из Storage и создаёт узел в роли Follower.
@@ -367,6 +371,8 @@ func (rf *Raft) initLeaderStateLocked() {
 	}
 	rf.heardFrom = make(map[NodeID]struct{}, len(rf.peers))
 	rf.mismatchLogged = make(map[NodeID]struct{})
+	rf.readRound = 0
+	rf.ackedRound = make(map[NodeID]uint64, len(rf.peers))
 }
 
 // Принимаем больший term и отступаем; перед ответами новый term сохранит syncLocked.
@@ -408,6 +414,7 @@ func (rf *Raft) stepDownLocked() {
 	rf.heartbeatTimer.Stop()
 	rf.resetElectionTimerLocked()
 	rf.cancelRPCsLocked()
+	rf.failReadsLocked(rf.notLeaderErrLocked())
 }
 
 func (rf *Raft) resetElectionTimerLocked() {

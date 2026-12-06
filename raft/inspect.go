@@ -60,3 +60,13 @@ func (rf *Raft) InspectLog() (Status, []LogEntry) {
 	}
 	return rf.statusLocked(), entries
 }
+
+// EntryTerm возвращает term записи, если индекс есть в локальном журнале.
+func (rf *Raft) EntryTerm(index Index) (Term, bool) {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	if index == 0 || index > rf.lastLogIndexLocked() {
+		return 0, false
+	}
+	return rf.termAtLocked(index), true
+}

@@ -28,9 +28,9 @@ func newTestLeader(t *testing.T, term Term, commit Index, entries ...LogEntry) *
 
 func replicateTo(rf *Raft, peer NodeID) {
 	rf.mu.Lock()
-	args := rf.appendEntriesArgsLocked(peer)
+	args, argsRound := rf.appendEntriesArgsLocked(peer)
 	rf.mu.Unlock()
-	rf.sendAppendEntries(context.Background(), peer, args)
+	rf.sendAppendEntries(context.Background(), peer, args, argsRound)
 }
 
 func TestCheckQuorum_StepsDownWithoutQuorum(t *testing.T) {

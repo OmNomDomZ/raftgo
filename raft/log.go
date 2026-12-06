@@ -11,6 +11,7 @@ const (
 	EntryCommand EntryKind = iota
 	// No-op нового лидера позволяет подтвердить префикс через запись текущего term.
 	EntryNoOp
+	EntryKV
 )
 
 // LogEntry хранит term, вид записи и байты команды.
@@ -81,7 +82,7 @@ func (rf *Raft) storeLogLocked(from Index, entries []LogEntry) error {
 func checkEntries(prev Term, entries []LogEntry, maxTerm Term) error {
 	for i, e := range entries {
 		switch {
-		case e.Kind != EntryCommand && e.Kind != EntryNoOp:
+		case e.Kind != EntryCommand && e.Kind != EntryNoOp && e.Kind != EntryKV:
 			return fmt.Errorf("entry %d has unknown kind %d", i, e.Kind)
 		case e.Term == 0:
 			return fmt.Errorf("entry %d has term 0", i)

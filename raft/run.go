@@ -29,6 +29,7 @@ func (rf *Raft) Run(ctx context.Context) {
 			rf.electionTimer.Stop()
 			rf.heartbeatTimer.Stop()
 			rf.cancelRPCsLocked()
+			rf.failReadsLocked(ErrStopped)
 			rf.logger.Info("stopped", "term", rf.currentTerm, "role", rf.role)
 			rf.mu.Unlock()
 			return

@@ -24,10 +24,10 @@ func TestSwaggerOfflineRoutes(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
 				t.Fatal(err)
 			}
-			if len(doc.Paths) != 4 {
+			if len(doc.Paths) != 6 {
 				t.Fatalf("unexpected API paths: %v", doc.Paths)
 			}
-			for _, route := range []string{"/status", "/log", "/entries", "/cluster/entries/{id}"} {
+			for _, route := range []string{"/query", "/log", "/status", "/raft-log", "/entries", "/cluster/entries/{id}"} {
 				if _, ok := doc.Paths[route]; !ok {
 					t.Fatalf("missing %s", route)
 				}

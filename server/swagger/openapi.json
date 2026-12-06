@@ -1,9 +1,9 @@
 {
-  "openapi": "3.0.3",
+  "openapi": "3.1.0",
   "info": {
-    "title": "Raftgo · этап 2",
-    "version": "2.0.0",
-    "description": "Этап 2: выборы и реплицированные строки. GET /status и GET /log показывают локальное состояние открытого узла. POST /cluster/entries/{id} передаёт строку лидеру через выбранного участника. Ответ 201 — commit и apply; 504 — неизвестный исход, автоматических повторов нет. Данные хранятся в RAM."
+    "title": "Raftgo · этап 3",
+    "version": "3.0.0",
+    "description": "KV на Raft. POST и GET /query работают через лидера, GET /log показывает локальный журнал KV. Строковый лог и диагностика доступны на GET /raft-log и GET /status. Данные хранятся в RAM."
   },
   "servers": [
     {
@@ -13,6 +13,9 @@
   ],
   "tags": [
     {
+      "name": "Key-value"
+    },
+    {
       "name": "Строки · этап 2"
     },
     {
@@ -20,6 +23,208 @@
     }
   ],
   "paths": {
+    "/query": {
+      "post": {
+        "summary": "Сохранить значение ключа",
+        "operationId": "post_query_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HashtablePostInput"
+              },
+              "example": {
+                "key": "profile",
+                "value": {
+                  "name": "Ada",
+                  "scores": [
+                    10,
+                    20
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtablePostOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "307": {
+            "description": "Направить тот же запрос известному лидеру",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Лидер неизвестен или кворум недоступен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Запись могла примениться. Исход неизвестен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Запись заменена до подтверждения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Key-value"
+        ],
+        "description": "Создаёт ключ или заменяет его значение. Ответ 200 после commit и apply. Лимит команды — 65536 байт. После 504 исход неизвестен; автоматический повтор запрещён. В Swagger откройте порт лидера, указанный в GET /status."
+      },
+      "get": {
+        "summary": "Прочитать значение ключа",
+        "operationId": "get_query_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Ключ в хэш-таблице",
+              "title": "Key"
+            },
+            "description": "Ключ в хэш-таблице"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtablePostOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "307": {
+            "description": "Направить тот же запрос известному лидеру",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Лидер неизвестен или кворум недоступен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Истёк срок ожидания применения записи",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ключ отсутствует",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Key-value"
+        ],
+        "description": "Лидер подтверждает кворум и ждёт применения барьера перед чтением. В Swagger откройте порт лидера, указанный в GET /status."
+      }
+    },
+    "/log": {
+      "get": {
+        "summary": "Локальный журнал команд KV",
+        "description": "Возвращает пользовательские KV-команды выбранного узла по возрастанию индекса, включая неподтверждённый хвост. No-op и строки из POST /entries пропускаются.",
+        "operationId": "get_log_log_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HashtablePostOutput"
+                  },
+                  "type": "array",
+                  "title": "Response Get Log Log Get"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Key-value"
+        ]
+      }
+    },
     "/status": {
       "get": {
         "tags": [
@@ -41,27 +246,6 @@
         }
       }
     },
-    "/log": {
-      "get": {
-        "tags": [
-          "Диагностика"
-        ],
-        "summary": "Локальный лог, включая неподтверждённый хвост",
-        "description": "Локальное наблюдение может отставать. Опросы нескольких реплик не образуют атомарный снимок.",
-        "responses": {
-          "200": {
-            "description": "Локальный лог",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Log"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/cluster/entries/{id}": {
       "post": {
         "tags": [
@@ -74,15 +258,10 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "ID фиксированного участника. Follower передаст запись лидеру.",
+            "description": "Адрес участника из GET /status. Follower перенаправит запись лидеру.",
             "schema": {
               "type": "string",
-              "enum": [
-                "node1",
-                "node2",
-                "node3"
-              ],
-              "default": "node1"
+              "example": "127.0.0.1:18001"
             }
           }
         ],
@@ -179,7 +358,7 @@
           "Строки · этап 2"
         ],
         "summary": "Прямой HTTP API добавления строки",
-        "description": "Для curl/Go-клиента. В Swagger используйте POST /cluster/entries/{id}: браузер не может перейти на внутренний Docker-адрес из 307. Здесь follower возвращает 307 Location лидера; лидер — 201 после commit/apply. 504 — неизвестный исход.",
+        "description": "Follower возвращает 307 Location лидера. В Swagger откройте адрес лидера или используйте POST /cluster/entries/{id}. Ответ 201 после commit и apply. 504 означает неизвестный исход.",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -256,11 +435,32 @@
             }
           },
           "307": {
-            "description": "Направить тот же запрос лидеру. В Docker Location содержит внутренний адрес.",
+            "description": "Направить тот же запрос на адрес известного лидера.",
             "headers": {
               "Location": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/raft-log": {
+      "get": {
+        "tags": [
+          "Диагностика"
+        ],
+        "summary": "Локальный лог, включая неподтверждённый хвост",
+        "description": "Локальное наблюдение может отставать. Опросы нескольких реплик не образуют атомарный снимок.",
+        "responses": {
+          "200": {
+            "description": "Локальный лог",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Log"
                 }
               }
             }
@@ -298,7 +498,8 @@
             "type": "string",
             "enum": [
               "command",
-              "noop"
+              "noop",
+              "kv"
             ]
           },
           "command": {
@@ -410,9 +611,6 @@
           },
           "api_url": {
             "type": "string"
-          },
-          "internal_api_url": {
-            "type": "string"
           }
         }
       },
@@ -435,8 +633,134 @@
             }
           }
         }
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HashtablePostInput": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "HashtablePostInput"
+      },
+      "HashtablePostOutput": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "HashtablePostOutput",
+        "description": "Ответ на чтение ключа и элемент списка лога (GET /query, GET /log)."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       }
     }
   },
-  "x-raftgo-stage": 2
+  "x-raftgo-stage": 3
 }

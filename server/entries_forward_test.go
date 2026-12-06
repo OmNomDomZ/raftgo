@@ -36,17 +36,16 @@ func TestEntriesFixedForwarding(t *testing.T) {
 	}))
 	defer leader.Close()
 	var location atomic.Value
-	location.Store("http://public-leader.invalid/entries")
+	location.Store(leader.URL + "/entries")
 	follower := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", location.Load().(string))
 		w.WriteHeader(307)
 	}))
 	defer follower.Close()
-	members := []Member{{ID: "local"}, {ID: "leader", APIURL: "http://public-leader.invalid", InternalAPIURL: leader.URL}, {ID: "follower", APIURL: "http://public-follower.invalid", InternalAPIURL: follower.URL}}
+	members := []Member{{ID: "local"}, {ID: "leader", APIURL: leader.URL}, {ID: "follower", APIURL: follower.URL}}
 	h := forwardingAPI(t, members).Handler()
 	// Изменение исходного списка участников не должно менять разрешённые адреса.
 	members[1].APIURL = outsider.URL
-	members[1].InternalAPIURL = outsider.URL
 	request := func(method, path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(method, path, strings.NewReader(`{"command":"<b>"}`))
@@ -62,11 +61,11 @@ func TestEntriesFixedForwarding(t *testing.T) {
 	if w = request("POST", "/cluster/entries/follower"); w.Code != 503 {
 		t.Fatal(w.Code)
 	}
-	location.Store(leader.URL + "/entries")
+	location.Store(leader.URL + "/status")
 	if w = request("POST", "/cluster/entries/follower"); w.Code != 503 {
 		t.Fatal("accepted a Location other than the configured public endpoint", w.Code)
 	}
-	location.Store("http://public-follower.invalid/entries")
+	location.Store(follower.URL + "/entries")
 	if w = request("POST", "/cluster/entries/follower"); w.Code != 503 {
 		t.Fatal(w.Code)
 	}

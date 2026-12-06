@@ -33,6 +33,15 @@ func (rf *Raft) notLeaderErrLocked() error {
 
 // Start сохраняет предложение лидера; cmd менять нельзя, подтверждение index/term приходит через ApplyCh.
 func (rf *Raft) Start(cmd []byte) (Index, Term, error) {
+	return rf.start(EntryCommand, cmd)
+}
+
+// StartKV предлагает изменение KV в том же журнале, что и строковые команды.
+func (rf *Raft) StartKV(cmd []byte) (Index, Term, error) {
+	return rf.start(EntryKV, cmd)
+}
+
+func (rf *Raft) start(kind EntryKind, cmd []byte) (Index, Term, error) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
@@ -40,7 +49,7 @@ func (rf *Raft) Start(cmd []byte) (Index, Term, error) {
 		return 0, rf.currentTerm, rf.notLeaderErrLocked()
 	}
 	index := rf.lastLogIndexLocked() + 1
-	entry := LogEntry{Term: rf.currentTerm, Kind: EntryCommand, Command: cmd}
+	entry := LogEntry{Term: rf.currentTerm, Kind: kind, Command: cmd}
 	if err := rf.storeLogLocked(index, []LogEntry{entry}); err != nil {
 		return 0, rf.currentTerm, fmt.Errorf("raft: persist entry %d: %w", index, err)
 	}
@@ -85,10 +94,10 @@ func (rf *Raft) replicate(ctx context.Context, p peer) {
 				break
 			}
 			rpcCtx := rf.rpcContextLocked(ctx)
-			args := rf.appendEntriesArgsLocked(p.id)
+			args, round := rf.appendEntriesArgsLocked(p.id)
 			rf.mu.Unlock()
 
-			if !rf.sendAppendEntries(rpcCtx, p.id, args) {
+			if !rf.sendAppendEntries(rpcCtx, p.id, args, round) {
 				break
 			}
 		}
@@ -96,7 +105,7 @@ func (rf *Raft) replicate(ctx context.Context, p peer) {
 }
 
 // Готовим следующую порцию AppendEntries начиная с nextIndex соседа.
-func (rf *Raft) appendEntriesArgsLocked(peer NodeID) *AppendEntriesArgs {
+func (rf *Raft) appendEntriesArgsLocked(peer NodeID) (*AppendEntriesArgs, uint64) {
 	next := rf.nextIndex[peer]
 	end := min(rf.lastLogIndexLocked()+1, next+Index(rf.maxEntriesPerRPC))
 	entries := rf.entriesLocked(next, end)
@@ -117,11 +126,11 @@ func (rf *Raft) appendEntriesArgsLocked(peer NodeID) *AppendEntriesArgs {
 		PrevLogTerm:  rf.termAtLocked(next - 1),
 		Entries:      entries,
 		LeaderCommit: rf.commitIndex,
-	}
+	}, rf.readRound
 }
 
 // Отправляем AppendEntries и возвращаем true, если нужна следующая попытка без ожидания таймера.
-func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *AppendEntriesArgs) (again bool) {
+func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *AppendEntriesArgs, round uint64) (again bool) {
 	ctx, cancel := rf.withTimeout(ctx, rf.appendEntriesTimeout)
 	defer cancel()
 	reply, err := rf.transport.AppendEntries(ctx, peer, args)
@@ -153,6 +162,10 @@ func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *Append
 	}
 	// Ответ нашего term учитывается при проверке кворума даже при конфликте лога.
 	rf.heardFrom[peer] = struct{}{}
+	if round > rf.ackedRound[peer] {
+		rf.ackedRound[peer] = round
+		rf.resolveReadsLocked()
+	}
 
 	if reply.Success {
 		if match := args.PrevLogIndex + Index(len(args.Entries)); match > rf.matchIndex[peer] {
@@ -205,6 +218,7 @@ func (rf *Raft) advanceCommitLocked() {
 	}
 	rf.commitIndex = n
 	rf.wakeApplierLocked()
+	rf.resolveReadsLocked()
 }
 
 // Проверяем term ответа и корректность подсказки о конфликте.

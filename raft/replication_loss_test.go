@@ -17,13 +17,13 @@ func TestSendAppendEntries_LostReplyRetriesStoredEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	leader.mu.Lock()
-	args := leader.appendEntriesArgsLocked("B")
+	args, argsRound := leader.appendEntriesArgsLocked("B")
 	leader.mu.Unlock()
 
 	// Follower сохраняет запись, но ответ теряется; лидер не должен учесть подтверждение.
 	calls := 0
 	tr.setDrop(func() bool { calls++; return calls == 2 })
-	if leader.sendAppendEntries(context.Background(), "B", args) {
+	if leader.sendAppendEntries(context.Background(), "B", args, argsRound) {
 		t.Fatal("lost reply requested an immediate retry")
 	}
 	if calls != 2 || len(st.storedLog()) != int(index) {
@@ -34,14 +34,14 @@ func TestSendAppendEntries_LostReplyRetriesStoredEntry(t *testing.T) {
 	}
 	writes := st.logWriteCount()
 	tr.setDrop(nil)
-	leader.sendAppendEntries(context.Background(), "B", args)
+	leader.sendAppendEntries(context.Background(), "B", args, argsRound)
 	if commitIndex(leader) != index || st.logWriteCount() != writes {
 		t.Fatal("retry failed to commit or rewrote the stored entry")
 	}
 	leader.mu.Lock()
-	heartbeat := leader.appendEntriesArgsLocked("B")
+	heartbeat, heartbeatRound := leader.appendEntriesArgsLocked("B")
 	leader.mu.Unlock()
-	leader.sendAppendEntries(context.Background(), "B", heartbeat)
+	leader.sendAppendEntries(context.Background(), "B", heartbeat, heartbeatRound)
 	_, log := follower.InspectLog()
 	if commitIndex(follower) != index || len(log) != 1 || !entriesEqual(log[0], cmdEntry(term, "повтор")) {
 		t.Fatalf("retry changed the command or its position: %+v", log)
