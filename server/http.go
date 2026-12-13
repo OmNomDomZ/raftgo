@@ -59,10 +59,10 @@ func (a *API) Consume(ctx context.Context, ch <-chan raft.ApplyMsg) {
 				}
 			}
 			a.mu.Lock()
-			a.logger.Debug("entry applied", "index", msg.Index, "term", msg.Term, "kind", msg.Kind)
 			if msg.Kind == raft.EntryKV {
 				a.store.Apply(cmd)
 			}
+			a.logger.Info("entry applied", "index", msg.Index, "term", msg.Term, "kind", msg.Kind)
 			a.applied = msg.Index
 			close(a.changed)
 			a.changed = make(chan struct{})
@@ -186,6 +186,7 @@ func (a *API) appendEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) confirmEntry(w http.ResponseWriter, r *http.Request, index raft.Index, term raft.Term) bool {
+	a.logger.Info("entry proposed", "index", index, "term", term)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := a.waitApplied(ctx, index); err != nil {

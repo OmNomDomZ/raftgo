@@ -142,8 +142,15 @@ func (rf *Raft) appendEntriesLocked(args *AppendEntriesArgs) (*AppendEntriesRepl
 		}
 	}
 
+	count := len(args.Entries)
+	lastMatched := args.PrevLogIndex + Index(count)
+	if count > 0 {
+		rf.logger.Info("received entries", "leader", args.LeaderID, "term", args.Term,
+			"entries", count, "firstIndex", args.PrevLogIndex+1, "lastIndex", lastMatched)
+	}
+
 	// Подтверждаем только ту часть лога, совпадение которой проверено этим запросом.
-	if commit := min(args.LeaderCommit, args.PrevLogIndex+Index(len(args.Entries))); commit > rf.commitIndex {
+	if commit := min(args.LeaderCommit, lastMatched); commit > rf.commitIndex {
 		rf.commitIndex = commit
 		rf.wakeApplierLocked()
 	}
