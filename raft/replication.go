@@ -132,12 +132,6 @@ func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *Append
 		rf.logRPCFailure("AppendEntries", peer, args.Term, err)
 		return false
 	}
-	if count := len(args.Entries); count > 1 && reply.Success {
-		rf.logger.Debug("replicated entries batch",
-			"peer", peer, "term", args.Term, "entries", count,
-			"firstIndex", args.PrevLogIndex+1, "lastIndex", args.PrevLogIndex+Index(count))
-	}
-
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
@@ -155,8 +149,13 @@ func (rf *Raft) sendAppendEntries(ctx context.Context, peer NodeID, args *Append
 	rf.heardFrom[peer] = struct{}{}
 
 	if reply.Success {
-		if match := args.PrevLogIndex + Index(len(args.Entries)); match > rf.matchIndex[peer] {
+		count := len(args.Entries)
+		if match := args.PrevLogIndex + Index(count); match > rf.matchIndex[peer] {
 			rf.matchIndex[peer] = match
+			if count > 0 {
+				rf.logger.Info("replicated entries", "peer", peer, "term", args.Term,
+					"entries", count, "firstIndex", args.PrevLogIndex+1, "lastIndex", match)
+			}
 			rf.advanceCommitLocked()
 		}
 		rf.nextIndex[peer] = rf.matchIndex[peer] + 1
