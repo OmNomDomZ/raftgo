@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,8 +14,11 @@ import (
 	"raftgo/raft"
 )
 
+// Даже после кодирования в base64 одна KV-команда помещается в HTTP-лимит AppendEntries (8 МиБ).
+const maxKVCommandBytes = 4 << 20
+
 func (a *API) postQuery(w http.ResponseWriter, r *http.Request) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6*MaxCommandBytes+128))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6*maxKVCommandBytes+128))
 	var fields map[string]json.RawMessage
 	if err != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		queryValidationError(w, []string{"body"}, "expected one UTF-8 JSON object within request size limit", "value_error")
@@ -26,15 +30,14 @@ func (a *API) postQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := fields["value"]
-	// JSON уже проверен; из корректных значений исключаем только bool.
-	if len(value) == 0 || value[0] == 't' || value[0] == 'f' {
-		queryValidationError(w, []string{"body", "value"}, "value must be a string, number, array, object or null", "value_error")
+	if len(value) == 0 {
+		queryValidationError(w, []string{"body", "value"}, "value is required", "missing")
 		return
 	}
 	cmd := kv.Command{Key: *key, Value: value}
 	data, err := json.Marshal(cmd)
-	if err != nil || len(data) > MaxCommandBytes {
-		queryValidationError(w, []string{"body"}, "command must be at most 65536 bytes", "value_error")
+	if err != nil || len(data) > maxKVCommandBytes {
+		queryValidationError(w, []string{"body"}, fmt.Sprintf("command must be at most %d bytes", maxKVCommandBytes), "value_error")
 		return
 	}
 	index, term, err := a.Node.StartKV(data)
@@ -43,7 +46,7 @@ func (a *API) postQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.confirmEntry(w, r, index, term) {
-		writeJSON(w, http.StatusOK, cmd)
+		writeJSON(w, http.StatusOK, map[string]raft.Index{"leader_log_index": index})
 	}
 }
 

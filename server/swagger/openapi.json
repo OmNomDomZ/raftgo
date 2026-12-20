@@ -1,31 +1,13 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Raftgo · этап 3",
-    "version": "3.0.0",
-    "description": "KV на Raft. POST и GET /query работают через лидера, GET /log показывает локальный журнал KV. Строковый лог и диагностика доступны на GET /raft-log и GET /status. Данные хранятся в RAM."
+    "title": "FastAPI",
+    "version": "0.1.0"
   },
-  "servers": [
-    {
-      "url": "/",
-      "description": "Текущий узел (same-origin)"
-    }
-  ],
-  "tags": [
-    {
-      "name": "Key-value"
-    },
-    {
-      "name": "Строки · этап 2"
-    },
-    {
-      "name": "Диагностика"
-    }
-  ],
   "paths": {
     "/query": {
       "post": {
-        "summary": "Сохранить значение ключа",
+        "summary": "Post",
         "operationId": "post_query_post",
         "requestBody": {
           "required": true,
@@ -33,16 +15,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/HashtablePostInput"
-              },
-              "example": {
-                "key": "profile",
-                "value": {
-                  "name": "Ada",
-                  "scores": [
-                    10,
-                    20
-                  ]
-                }
               }
             }
           }
@@ -52,9 +24,7 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HashtablePostOutput"
-                }
+                "schema": {}
               }
             }
           },
@@ -67,55 +37,11 @@
                 }
               }
             }
-          },
-          "307": {
-            "description": "Направить тот же запрос известному лидеру",
-            "headers": {
-              "Location": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Лидер неизвестен или кворум недоступен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Запись могла примениться. Исход неизвестен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Запись заменена до подтверждения",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
           }
-        },
-        "tags": [
-          "Key-value"
-        ],
-        "description": "Создаёт ключ или заменяет его значение. Ответ 200 после commit и apply. Лимит команды — 65536 байт. После 504 исход неизвестен; автоматический повтор запрещён. В Swagger откройте порт лидера, указанный в GET /status."
+        }
       },
       "get": {
-        "summary": "Прочитать значение ключа",
+        "summary": "Get",
         "operationId": "get_query_get",
         "parameters": [
           {
@@ -151,58 +77,14 @@
                 }
               }
             }
-          },
-          "307": {
-            "description": "Направить тот же запрос известному лидеру",
-            "headers": {
-              "Location": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Лидер неизвестен или кворум недоступен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Истёк срок ожидания применения записи",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Ключ отсутствует",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
           }
-        },
-        "tags": [
-          "Key-value"
-        ],
-        "description": "Лидер подтверждает кворум и ждёт применения барьера перед чтением. В Swagger откройте порт лидера, указанный в GET /status."
+        }
       }
     },
     "/log": {
       "get": {
-        "summary": "Локальный журнал команд KV",
-        "description": "Возвращает пользовательские KV-команды выбранного узла по возрастанию индекса, включая неподтверждённый хвост. No-op и строки из POST /entries пропускаются.",
+        "summary": "Get Log",
+        "description": "(новое) Отдаёт список всех пользовательских команд (HashtablePost) из raft-лога\nузла, в порядке их индекса в логе. Служебные NoOp-записи (добавляются лидером\nсразу после избрания) в список не включаются.",
         "operationId": "get_log_log_get",
         "responses": {
           "200": {
@@ -219,421 +101,12 @@
               }
             }
           }
-        },
-        "tags": [
-          "Key-value"
-        ]
-      }
-    },
-    "/status": {
-      "get": {
-        "tags": [
-          "Диагностика"
-        ],
-        "summary": "Локальный статус и лог",
-        "description": "Локальное наблюдение может отставать. Опросы нескольких реплик не образуют атомарный снимок.",
-        "responses": {
-          "200": {
-            "description": "Локальный статус, состав и записи лога",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Status"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/cluster/entries/{id}": {
-      "post": {
-        "tags": [
-          "Строки · этап 2"
-        ],
-        "summary": "Добавить строку через выбранный узел",
-        "description": "201 только после commit и apply. Пустые и повторяющиеся строки допустимы. Лимит — 65536 байт UTF-8. После 504 или потери ответа исход неизвестен: повторное Execute может добавить дубликат. Автоповтора нет.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Адрес участника из GET /status. Follower перенаправит запись лидеру.",
-            "schema": {
-              "type": "string",
-              "example": "127.0.0.1:18001"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "command"
-                ],
-                "additionalProperties": false,
-                "properties": {
-                  "command": {
-                    "type": "string",
-                    "description": "До 64 КиБ UTF-8."
-                  }
-                }
-              },
-              "example": {
-                "command": "Привет, Raft!"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Подтверждено и применено",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Added"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Неверный JSON или команда",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Неизвестный узел",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Запись заменена до подтверждения",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Лидер неизвестен или недоступен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Исход неизвестен; не повторять автоматически",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/entries": {
-      "post": {
-        "tags": [
-          "Строки · этап 2"
-        ],
-        "summary": "Прямой HTTP API добавления строки",
-        "description": "Follower возвращает 307 Location лидера. В Swagger откройте адрес лидера или используйте POST /cluster/entries/{id}. Ответ 201 после commit и apply. 504 означает неизвестный исход.",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "command"
-                ],
-                "additionalProperties": false,
-                "properties": {
-                  "command": {
-                    "type": "string",
-                    "description": "До 64 КиБ UTF-8."
-                  }
-                }
-              },
-              "example": {
-                "command": "Привет, Raft!"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Подтверждено и применено",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Added"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Неверный JSON или команда",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Запись заменена до подтверждения",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Лидер неизвестен или недоступен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Исход неизвестен; не повторять автоматически",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "307": {
-            "description": "Направить тот же запрос на адрес известного лидера.",
-            "headers": {
-              "Location": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/raft-log": {
-      "get": {
-        "tags": [
-          "Диагностика"
-        ],
-        "summary": "Локальный лог, включая неподтверждённый хвост",
-        "description": "Локальное наблюдение может отставать. Опросы нескольких реплик не образуют атомарный снимок.",
-        "responses": {
-          "200": {
-            "description": "Локальный лог",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Log"
-                }
-              }
-            }
-          }
         }
       }
     }
   },
   "components": {
     "schemas": {
-      "Error": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "string"
-          },
-          "index": {
-            "type": "integer"
-          },
-          "term": {
-            "type": "integer"
-          }
-        }
-      },
-      "Entry": {
-        "type": "object",
-        "properties": {
-          "index": {
-            "type": "integer"
-          },
-          "term": {
-            "type": "integer"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "command",
-              "noop",
-              "kv"
-            ]
-          },
-          "command": {
-            "type": "string"
-          },
-          "committed": {
-            "type": "boolean"
-          }
-        }
-      },
-      "Node": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "Follower",
-              "Candidate",
-              "Leader"
-            ]
-          },
-          "term": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "leader_id": {
-            "type": "string"
-          },
-          "voted_for": {
-            "type": "string"
-          },
-          "votes": {
-            "type": "integer"
-          },
-          "quorum": {
-            "type": "integer"
-          },
-          "running": {
-            "type": "boolean"
-          },
-          "commit_index": {
-            "type": "integer"
-          },
-          "last_log_index": {
-            "type": "integer"
-          }
-        },
-        "description": "Локальное наблюдение; votes — голоса только текущего кандидата."
-      },
-      "Status": {
-        "type": "object",
-        "properties": {
-          "node": {
-            "$ref": "#/components/schemas/Node"
-          },
-          "members": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Member"
-            }
-          },
-          "consistency": {
-            "type": "string",
-            "enum": [
-              "local"
-            ]
-          },
-          "entries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Entry"
-            }
-          }
-        }
-      },
-      "Added": {
-        "type": "object",
-        "required": [
-          "index",
-          "term",
-          "committed"
-        ],
-        "properties": {
-          "index": {
-            "type": "integer"
-          },
-          "term": {
-            "type": "integer"
-          },
-          "committed": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
-          }
-        }
-      },
-      "Member": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "rpc_url": {
-            "type": "string"
-          },
-          "api_url": {
-            "type": "string"
-          }
-        }
-      },
-      "Log": {
-        "type": "object",
-        "properties": {
-          "node": {
-            "$ref": "#/components/schemas/Node"
-          },
-          "consistency": {
-            "type": "string",
-            "enum": [
-              "local"
-            ]
-          },
-          "entries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Entry"
-            }
-          }
-        }
-      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -677,10 +150,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "key",
-          "value"
-        ],
+        "required": ["key", "value"],
         "title": "HashtablePostInput"
       },
       "HashtablePostOutput": {
@@ -713,10 +183,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "key",
-          "value"
-        ],
+        "required": ["key", "value"],
         "title": "HashtablePostOutput",
         "description": "Ответ на чтение ключа и элемент списка лога (GET /query, GET /log)."
       },
@@ -753,14 +220,9 @@
           }
         },
         "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
+        "required": ["loc", "msg", "type"],
         "title": "ValidationError"
       }
     }
-  },
-  "x-raftgo-stage": 3
+  }
 }

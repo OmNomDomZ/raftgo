@@ -24,10 +24,13 @@ func TestSwaggerOfflineRoutes(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
 				t.Fatal(err)
 			}
-			if len(doc.Paths) != 6 {
+			if doc.OpenAPI != "3.1.0" {
+				t.Fatalf("unexpected OpenAPI version: %s", doc.OpenAPI)
+			}
+			if len(doc.Paths) != 2 {
 				t.Fatalf("unexpected API paths: %v", doc.Paths)
 			}
-			for _, route := range []string{"/query", "/log", "/status", "/raft-log", "/entries", "/cluster/entries/{id}"} {
+			for _, route := range []string{"/query", "/log"} {
 				if _, ok := doc.Paths[route]; !ok {
 					t.Fatalf("missing %s", route)
 				}

@@ -34,24 +34,27 @@ func TestHTTPQueryContract(t *testing.T) {
 		if w := entryRequest(h, `{"command":"{\"key\":\"a&b\",\"value\":\"plain\"}"}`); w.Code != 201 {
 			t.Fatalf("string entry: %d %s", w.Code, w.Body)
 		}
-		values := []string{`"Привет"`, "9007199254740993", "-0.25e-2", `[true,null,{}]`, `{"nested":[false]}`, "null"}
+		values := []string{`"Привет"`, "9007199254740993", "-0.25e-2", "true", "false", `[true,null,{}]`, `{"nested":[false]}`, "null"}
 		var wantLog []string
 		for _, value := range values {
 			body := `{"key":"a&b","value":` + value + "}"
 			wantLog = append(wantLog, `{"key":"a\u0026b","value":`+value+"}")
+			wantIndex := api.Node.Status().LastLogIndex + 1
 			post := queryRequest(h, "POST", "/query", body)
+			var ack map[string]raft.Index
+			if err := json.Unmarshal(post.Body.Bytes(), &ack); err != nil || post.Code != 200 || len(ack) != 1 || ack["leader_log_index"] != wantIndex {
+				t.Fatalf("write %s: %d %s, want leader_log_index %d (%v)", value, post.Code, post.Body, wantIndex, err)
+			}
 			get := queryRequest(h, "GET", "/query?key=a%26b", "")
-			for _, w := range []*httptest.ResponseRecorder{post, get} {
-				var cmd struct {
-					Key   string          `json:"key"`
-					Value json.RawMessage `json:"value"`
-				}
-				if err := json.Unmarshal(w.Body.Bytes(), &cmd); err != nil || w.Code != 200 || cmd.Key != "a&b" || string(cmd.Value) != value {
-					t.Fatalf("value %s: %d %s (%v)", value, w.Code, w.Body, err)
-				}
+			var cmd struct {
+				Key   string          `json:"key"`
+				Value json.RawMessage `json:"value"`
+			}
+			if err := json.Unmarshal(get.Body.Bytes(), &cmd); err != nil || get.Code != 200 || cmd.Key != "a&b" || string(cmd.Value) != value {
+				t.Fatalf("read %s: %d %s (%v)", value, get.Code, get.Body, err)
 			}
 		}
-		for _, body := range []string{"{", `{}`, `{"value":1}`, `{"key":null,"value":null}`, `{"key":"x"}`, `{"key":"x","value":true}`, `{"key":"x","value":false}`} {
+		for _, body := range []string{"{", `{}`, `{"value":1}`, `{"key":null,"value":null}`, `{"key":"x"}`} {
 			before := api.Node.Status().LastLogIndex
 			w := queryRequest(h, "POST", "/query", body)
 			if w.Code != 422 || !strings.Contains(w.Body.String(), `"detail":[`) || api.Node.Status().LastLogIndex != before {
@@ -73,6 +76,27 @@ func TestHTTPQueryContract(t *testing.T) {
 		wantLog = append(wantLog, `{"key":"tail","value":1}`)
 		if want := "[" + strings.Join(wantLog, ",") + "]"; w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
 			t.Fatalf("log: %d %s, want %s", w.Code, w.Body, want)
+		}
+	})
+}
+
+func TestHTTPQueryLargeValue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api, _, _ := stringAPI(t, true)
+		h := api.Handler()
+		const prefix = `{"key":"large","value":"`
+		const suffix = `"}`
+		value := strings.Repeat("x", maxKVCommandBytes-len(prefix)-len(suffix))
+		if w := queryRequest(h, "POST", "/query", prefix+value+suffix); w.Code != 200 {
+			t.Fatalf("command at size limit: %d %s", w.Code, w.Body)
+		}
+		before := api.Node.Status().LastLogIndex
+		if w := queryRequest(h, "POST", "/query", prefix+value+"x"+suffix); w.Code != 422 || api.Node.Status().LastLogIndex != before {
+			t.Fatalf("command above size limit: %d %s", w.Code, w.Body)
+		}
+		w := queryRequest(h, "GET", "/query?key=large", "")
+		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != prefix+value+suffix {
+			t.Fatalf("read at size limit: %d, response size %d", w.Code, w.Body.Len())
 		}
 	})
 }
