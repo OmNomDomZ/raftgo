@@ -1,4 +1,4 @@
-# Запуск lab3 из терминала
+# Запуск lab4-new из терминала
 
 Соберите бинарник из корня проекта на каждом компьютере, где будет узел.
 
@@ -67,9 +67,36 @@ curl -sSL http://127.0.0.1:18001/query \
   -H 'Content-Type: application/json' \
   -d '{"key":"demo","value":{"n":1}}'
 curl -sSL 'http://127.0.0.1:18001/query?key=demo'
-curl -sS http://127.0.0.1:18003/log
+curl -sSL http://127.0.0.1:18001/cas \
+  -H 'Content-Type: application/json' \
+  -d '{"key":"demo","expected":{"n":1},"new":{"n":2}}'
+curl -sSL 'http://127.0.0.1:18001/query?key=demo'
+curl -sS http://127.0.0.1:18003/raft-log
 ```
 
 Роль и адрес лидера видны на `/status`. Swagger доступен по `/swagger/`
 на том же порту. Для проверки перевыборов остановите лидера через Ctrl+C и
 повторите чтение через один из оставшихся узлов после выбора нового лидера.
+
+## Проверка аренды
+
+Выполните команды подряд. Для следующего запуска будут созданы новые токены.
+Второй захват вернёт 412 `lease_held`, после освобождения второй владелец
+сможет захватить аренду.
+
+```sh
+owner_a=$(uuidgen)
+owner_b=$(uuidgen)
+curl -sSL http://127.0.0.1:18001/lock \
+  -H 'Content-Type: application/json' \
+  -d "{\"key\":\"demo\",\"owner_id\":\"$owner_a\",\"ttl\":30}"
+curl -sSL http://127.0.0.1:18001/lock \
+  -H 'Content-Type: application/json' \
+  -d "{\"key\":\"demo\",\"owner_id\":\"$owner_b\",\"ttl\":30}"
+curl -sSL http://127.0.0.1:18001/release \
+  -H 'Content-Type: application/json' \
+  -d "{\"key\":\"demo\",\"owner_id\":\"$owner_a\"}"
+curl -sSL http://127.0.0.1:18001/lock \
+  -H 'Content-Type: application/json' \
+  -d "{\"key\":\"demo\",\"owner_id\":\"$owner_b\",\"ttl\":30}"
+```

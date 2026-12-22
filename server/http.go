@@ -30,7 +30,9 @@ type API struct {
 	Members []Member
 	mu      sync.Mutex
 	// до какого индекса обработаны записи
-	applied raft.Index
+	applied     raft.Index
+	appliedTerm raft.Term
+	kvPending   map[entryID]*string
 	// какой канал сейчас используется для уведомления
 	changed chan struct{}
 	store   *kv.Store
@@ -38,7 +40,7 @@ type API struct {
 }
 
 func NewAPI(node *raft.Raft, members []Member) *API {
-	return &API{Node: node, Members: members, changed: make(chan struct{}), store: kv.New(), logger: slog.Default().With("node", node.Status().ID)}
+	return &API{Node: node, Members: members, changed: make(chan struct{}), store: kv.New(), kvPending: make(map[entryID]*string), logger: slog.Default().With("node", node.Status().ID)}
 }
 
 // Consume применяет подтверждённые KV-команды и будит ожидающие HTTP-запросы.
@@ -60,10 +62,14 @@ func (a *API) Consume(ctx context.Context, ch <-chan raft.ApplyMsg) {
 			}
 			a.mu.Lock()
 			if msg.Kind == raft.EntryKV {
-				a.store.Apply(cmd)
+				outcome := a.store.Apply(cmd, uint64(msg.Index))
+				if pending := a.kvPending[entryID{msg.Index, msg.Term}]; pending != nil {
+					*pending = outcome
+				}
 			}
 			a.logger.Info("entry applied", "index", msg.Index, "term", msg.Term, "kind", msg.Kind)
 			a.applied = msg.Index
+			a.appliedTerm = msg.Term
 			close(a.changed)
 			a.changed = make(chan struct{})
 			a.mu.Unlock()
@@ -138,19 +144,32 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /log", a.queryLog)
 	mux.HandleFunc("GET /query", a.getQuery)
 	mux.HandleFunc("POST /query", a.postQuery)
+	mux.HandleFunc("POST /cas", a.postCAS)
+	mux.HandleFunc("POST /lock", a.postLease)
+	mux.HandleFunc("POST /release", a.postLease)
 	mux.HandleFunc("POST /entries", a.appendEntry)
 	return a.trace(mux)
 }
-func (a *API) failure(w http.ResponseWriter, r *http.Request, err error) {
+func (a *API) redirectLeader(w http.ResponseWriter, r *http.Request, err error, message string) bool {
 	var notLeader *raft.NotLeaderError
-	if errors.As(err, &notLeader) {
-		for _, m := range a.Members {
-			if m.ID == notLeader.Leader && m.ID != a.Node.Status().ID {
-				w.Header().Set("Location", m.APIURL+r.URL.RequestURI())
-				problem(w, 307, "send this request to the leader")
-				return
-			}
+	if !errors.As(err, &notLeader) {
+		return false
+	}
+	for _, m := range a.Members {
+		if m.ID == notLeader.Leader && m.ID != a.Node.Status().ID {
+			w.Header().Set("Location", m.APIURL+r.URL.RequestURI())
+			problem(w, http.StatusTemporaryRedirect, message)
+			return true
 		}
+	}
+	return false
+}
+
+func (a *API) failure(w http.ResponseWriter, r *http.Request, err error) {
+	if a.redirectLeader(w, r, err, "send this request to the leader") {
+		return
+	}
+	if errors.Is(err, raft.ErrNotLeader) {
 		w.Header().Set("Retry-After", "1")
 		problem(w, 503, "leader unknown; retry shortly")
 		return

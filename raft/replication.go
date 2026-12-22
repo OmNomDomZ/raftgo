@@ -13,6 +13,9 @@ const maxCommandBytesPerRPC = 1 << 20
 // ErrNotLeader: узел не лидер и не принимает предложение.
 var ErrNotLeader = errors.New("raft: not the leader")
 
+// ErrLeaderNotReady: предложение опирается на состояние до применения текущего term.
+var ErrLeaderNotReady = errors.New("raft: leader not ready")
+
 // NotLeaderError передаёт клиенту ID известного лидера, если он есть.
 type NotLeaderError struct {
 	Leader NodeID
@@ -33,20 +36,28 @@ func (rf *Raft) notLeaderErrLocked() error {
 
 // Start сохраняет предложение лидера; cmd менять нельзя, подтверждение index/term приходит через ApplyCh.
 func (rf *Raft) Start(cmd []byte) (Index, Term, error) {
-	return rf.start(EntryCommand, cmd)
+	return rf.start(EntryCommand, cmd, nil)
 }
 
 // StartKV предлагает изменение KV в том же журнале, что и строковые команды.
 func (rf *Raft) StartKV(cmd []byte) (Index, Term, error) {
-	return rf.start(EntryKV, cmd)
+	return rf.start(EntryKV, cmd, nil)
 }
 
-func (rf *Raft) start(kind EntryKind, cmd []byte) (Index, Term, error) {
+// StartLease принимает наблюдение за арендой после применения записи текущего term.
+func (rf *Raft) StartLease(cmd []byte, appliedTerm Term) (Index, Term, error) {
+	return rf.start(EntryKV, cmd, &appliedTerm)
+}
+
+func (rf *Raft) start(kind EntryKind, cmd []byte, appliedTerm *Term) (Index, Term, error) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
 	if !rf.isLeaderLocked() {
 		return 0, rf.currentTerm, rf.notLeaderErrLocked()
+	}
+	if appliedTerm != nil && *appliedTerm != rf.currentTerm {
+		return 0, rf.currentTerm, ErrLeaderNotReady
 	}
 	index := rf.lastLogIndexLocked() + 1
 	entry := LogEntry{Term: rf.currentTerm, Kind: kind, Command: cmd}

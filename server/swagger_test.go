@@ -27,10 +27,10 @@ func TestSwaggerOfflineRoutes(t *testing.T) {
 			if doc.OpenAPI != "3.1.0" {
 				t.Fatalf("unexpected OpenAPI version: %s", doc.OpenAPI)
 			}
-			if len(doc.Paths) != 2 {
+			if len(doc.Paths) != 4 {
 				t.Fatalf("unexpected API paths: %v", doc.Paths)
 			}
-			for _, route := range []string{"/query", "/log"} {
+			for _, route := range []string{"/query", "/cas", "/lock", "/release"} {
 				if _, ok := doc.Paths[route]; !ok {
 					t.Fatalf("missing %s", route)
 				}
